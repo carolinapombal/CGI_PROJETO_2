@@ -23,10 +23,27 @@ let scene;
 let zoom = 3;           // half the height of the view, in world units
 const TILE = 2;         // lado de cada quadrado, em metros
 const N = 20;           // 20 x 20 quadrados = 40 m x 40 m
-const GROUND_A = [0.60, 0.33, 0.20, 1];
-const GROUND_B = [0.52, 0.27, 0.16, 1];
+const DECK = 1;
 
-// Cada pedra: posição [x, z] no chão, tamanho [sx, sy, sz] em metros, rotação em Y
+const GROUND_A = [0.70, 0.84, 0.96, 1];
+const GROUND_B = [0.45, 0.08, 0.15, 1];
+
+const rover_state = {
+    steer: 0,
+    speed: 2
+};
+const RADIOUS = 0.3; // raio da roda 
+const WIDTH = 0.25;
+
+//COLORS
+const METAL = [0.6, 0.6, 0.6, 1];
+const ARM_COLOUR = [0.9, 0.85, 0.75, 1];
+const MAST_COLOUR = [0.15, 0.15, 0.17, 1];
+const LENS_COLOUR = [0.2, 0.3, 0.6, 1];
+const ROCK_COLOUR = [0.35, 0.22, 0.18, 1];
+const BOX_COLOUR = [0.8, 0.55, 0.2, 1];
+
+// Rocks position: [x, z] on the floor, size [sx, sy, sz] , rotation Y
 const ROCKS = [
     { p: [2.2, 0.3], s: [0.30, 0.20, 0.25], ry: 20 },
     { p: [3.0, -0.8], s: [0.25, 0.18, 0.35], ry: 70 },
@@ -39,18 +56,16 @@ const ROCKS = [
     { p: [6.5, -2.5], s: [0.38, 0.22, 0.26], ry: -60 },
     { p: [-5.5, 0.5], s: [0.26, 0.20, 0.34], ry: 35 },
 ];
-const ROCK_COLOURS = [[0.35, 0.22, 0.18, 1], [0.45, 0.30, 0.24, 1], [0.28, 0.20, 0.17, 1]];
+
+const rock_nodes = [];
 
 function build_rocks() {
-    return ROCKS.map((r, i) => {
-        const rock = leaf(`rock ${i}`, "sphere", ROCK_COLOURS[i % ROCK_COLOURS.length], {
-            t: [r.p[0], r.s[1] / 2, r.p[1]],   // centro a meia altura: a base toca em y = 0
-            r: [0, r.ry, 0],
-            s: [...r.s]                         // cópia, para cada pedra ter o seu array
-        });
-        rock.rock = true;                       // marca, para as encontrar mais tarde
-        return rock;
-    });
+    for (let i = 0; i < ROCKS.length; i++) {
+        const r = ROCKS[i];
+        rock_nodes.push(leaf("rock " + i, "sphere", ROCK_COLOUR,
+            { t: [r.p[0], r.s[1] / 2, r.p[1]], s: r.s, r: [0, r.ry, 0] }));
+    }
+    return rock_nodes;
 }
 
 function build_ground() {
@@ -60,11 +75,111 @@ function build_ground() {
             // centro do quadrado (i, j), com a grelha centrada na origem
             const x = (i - (N - 1) / 2) * TILE;
             const z = (j - (N - 1) / 2) * TILE;
-            const colour = (i + j) % 2 == 0 ? GROUND_A : GROUND_B;
-            tiles.push(leaf(`tile ${i},${j}`, "cube", colour,
+            let color;
+            if ((i + j) % 2 == 0)
+                color = GROUND_A;
+            else
+                color = GROUND_B;
+            tiles.push(leaf("tile " + i + "," + j, "cube", color,
                 { t: [x, -0.05, z], s: [TILE, 0.1, TILE] }));
         }
     return node("ground", {}, tiles);
+}
+
+
+const ARM_RADIOUS = 0.15; // For the base
+const ARM_BASE = [1.25 + ARM_RADIOUS, 0.6, 0];
+
+function build_arm() {
+    return node("turret", { t: ARM_BASE }, [
+        leaf("turret base", "cylinder", METAL, { t: [0, 0.2, 0], s: [2 * ARM_RADIOUS, 0.4, 2 * ARM_RADIOUS] }),
+
+        node("shoulder", { t: [0, 0.1, 0], r: [0, 0, -30] }, [
+            leaf("shoulder joint", "cylinder", METAL, { r: [90, 0, 0], s: [0.12, 0.14, 0.12] }),
+            leaf("upper arm", "cube", ARM_COLOUR, { t: [0, 0.4, 0], s: [0.07, 0.8, 0.07] }),
+
+            node("elbow", { t: [0, 0.8, 0], r: [0, 0, -90] }, [
+                leaf("elbow joint", "cylinder", METAL, { r: [90, 0, 0], s: [0.1, 0.12, 0.1] }),
+                leaf("lower arm", "cube", ARM_COLOUR, { t: [0, 0.35, 0], s: [0.06, 0.7, 0.06] }),
+
+                node("wrist", { t: [0, 0.7, 0], r: [0, 0, -30] }, [
+                    leaf("wrist joint", "cylinder", METAL, { r: [90, 0, 0], s: [0.08, 0.1, 0.08] }),
+                    leaf("palm", "cube", METAL, { t: [0, 0.05, 0], s: [0.5, 0.05, 0.12] }),
+                    node("finger a", { t: [0.22, 0.075, 0] }, [
+                        leaf("finger a box", "cube", ARM_COLOUR, { t: [0, 0.125, 0], s: [0.03, 0.25, 0.1] })
+                    ]),
+                    node("finger b", { t: [-0.22, 0.075, 0] }, [
+                        leaf("finger b box", "cube", ARM_COLOUR, { t: [0, 0.125, 0], s: [0.03, 0.25, 0.1] })
+                    ]),
+                    node("tool", { t: [0, 0.2, 0] })
+                ])
+            ])
+        ])
+    ]);
+}
+
+
+function build_mast() {
+    return node("mast", { t: [0.95, DECK, 0.45] }, [
+        leaf("mast pole", "cylinder", METAL, { t: [0, 0.6, 0], s: [0.06, 1.2, 0.06] }),
+
+        node("mast pan", { t: [0, 1.2, 0] }, [                      // vai rodar em Y
+            leaf("pan joint", "cylinder", METAL, { t: [0, 0.03, 0], s: [0.1, 0.06, 0.1] }),
+
+            node("mast tilt", { t: [0, 0.14, 0] }, [                 // vai rodar em Z
+                leaf("tilt joint", "cylinder", METAL, { r: [90, 0, 0], s: [0.08, 0.12, 0.08] }),
+                leaf("mast head", "cube", MAST_COLOUR, { t: [0.03, 0, 0], s: [0.18, 0.14, 0.34] }),
+                leaf("lens a", "cylinder", METAL, { t: [0.13, 0, 0.08], r: [0, 0, 90], s: [0.07, 0.04, 0.07] }),
+                leaf("lens b", "cylinder", METAL, { t: [0.13, 0, -0.08], r: [0, 0, 90], s: [0.07, 0.04, 0.07] }),
+                // node("flashlight", { t: [0.15, 0, 0], r: [0, -90, 0] })
+            ])
+        ])
+    ]);
+}
+function build_wheel(id, x, z) {
+    const face = Math.sign(z) * (WIDTH / 2 + 0.01);
+    return node("steer " + id, { t: [x, RADIOUS, z] }, [
+        node("wheel " + id, {}, [
+            leaf("tyre " + id, "cylinder", [0.1, 0.1, 0.1, 1], { r: [90, 0, 0], s: [2 * RADIOUS, WIDTH, 2 * RADIOUS] }),
+            leaf("spoke a " + id, "cube", [0.6, 0.6, 0.6, 1], { t: [0, 0, face], s: [1.8 * RADIOUS, 0.05, 0.02] }),
+            leaf("spoke b " + id, "cube", [0.6, 0.6, 0.6, 1], { t: [0, 0, face], r: [0, 0, 90], s: [1.8 * RADIOUS, 0.05, 0.02] }),
+        ])
+    ]);
+}
+
+function build_box() {
+    const BOX_X = 0.6;
+    const BOX_Z = 0.6;
+    const BOX_H = 0.3;
+    const BOX_WALL = 0.03;
+    const out_x = BOX_X + 2 * BOX_WALL;
+    const out_z = BOX_Z + 2 * BOX_WALL;
+    const wx = (BOX_X + BOX_WALL) / 2;
+    const wz = (BOX_Z + BOX_WALL) / 2;
+
+    return node("box", { t: [0.4, 1 + BOX_WALL, -0.25] }, [
+        leaf("box floor", "cube", BOX_COLOUR, { t: [0, -BOX_WALL / 2, 0], s: [out_x, BOX_WALL, out_z] }),
+        leaf("box front", "cube", BOX_COLOUR, { t: [wx, BOX_H / 2, 0], s: [BOX_WALL, BOX_H, BOX_Z] }),
+        leaf("box back", "cube", BOX_COLOUR, { t: [-wx, BOX_H / 2, 0], s: [BOX_WALL, BOX_H, BOX_Z] }),
+        leaf("box left", "cube", BOX_COLOUR, { t: [0, BOX_H / 2, -wz], s: [out_x, BOX_H, BOX_WALL] }),
+        leaf("box right", "cube", BOX_COLOUR, { t: [0, BOX_H / 2, wz], s: [out_x, BOX_H, BOX_WALL] }),
+    ]);
+}
+
+
+function build_rover() {
+    return node("rover", {}, [
+        leaf("body", "cube", [0.85, 0.75, 0.62, 1], { t: [0, 0.8, 0], s: [2.5, 0.4, 1.4] }),
+        build_wheel("fl", 1, -0.85),   // frente esquerda
+        build_wheel("fr", 1, 0.85),   // frente direita
+        build_wheel("ml", 0, -0.85),   // meio esquerda
+        build_wheel("mr", 0, 0.85),   // meio direita
+        build_wheel("rl", -1, -0.85),   // trÃ¡s esquerda
+        build_wheel("rr", -1, 0.85),    // trÃ¡s direita
+        build_mast(),
+        build_box(),
+        build_arm()
+    ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -75,13 +190,7 @@ function build_ground() {
 
 function build_scene() {
     return node("root", {}, [
-        build_ground(), ...build_rocks(), //dúvida nestes 3 pontos
-        node("turret", { t: [0, 0, 0] }, [
-            leaf("base", "cylinder", [0.8, 0.8, 0.8, 1], { t: [0, 0.25, 0], s: [0.6, 0.5, 0.6] }),
-            node("arm", { t: [0, 0.5, 0], r: [0, 0, 30] }, [
-                leaf("upper arm", "cube", [0.9, 0.6, 0.1, 1], { t: [0.6, 0, 0], s: [1.2, 0.15, 0.15] })
-            ])
-        ])
+        build_ground(), ...build_rocks(), build_rover()
     ]);
 }
 
