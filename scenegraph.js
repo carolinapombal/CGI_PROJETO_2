@@ -1,4 +1,4 @@
-import { mult, translate, rotateX, rotateY, rotateZ, scalem } from "../../libs/MV.js";
+import { mult, translate, rotateX, rotateY, rotateZ, scalem, inverse, vec4 } from "../../libs/MV.js";
 import * as STACK from "../../libs/stack.js";
 
 /**
@@ -54,6 +54,28 @@ export function find(root, name) {
 export function count_primitives(n) {
     return (n.primitive ? 1 : 0) + n.children.reduce((sum, c) => sum + count_primitives(c), 0);
 }
+
+export function world(n) {
+    let m = transform(n);
+    for (let p = n.parent; p; p = p.parent)
+        m = mult(transform(p), m);
+    return m;
+}
+
+export function to_local(n, p) {
+    const q = mult(inverse(world(n)), vec4(p[0], p[1], p[2], 1));
+    return [q[0], q[1], q[2]];
+}
+
+export function reparent(n, new_parent) {
+    if (n.parent) {
+        const siblings = n.parent.children;
+        siblings.splice(siblings.indexOf(n), 1);
+    }
+    new_parent.children.push(n);
+    n.parent = new_parent;
+}
+
 
 /**
  * Walks the graph from n down, keeping the current transformation on the

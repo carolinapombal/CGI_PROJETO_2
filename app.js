@@ -8,7 +8,7 @@ import * as CYLINDER from "../../libs/objects/cylinder.js";
 import * as PYRAMID from "../../libs/objects/pyramid.js";
 import * as TORUS from "../../libs/objects/torus.js";
 
-import { node, leaf, find, count_primitives, draw } from "./scenegraph.js";
+import { node, leaf, find, count_primitives, draw, world, to_local, reparent } from "./scenegraph.js";
 
 /** @type {HTMLCanvasElement} */
 let canvas;
@@ -25,23 +25,40 @@ const TILE = 2;         // lado de cada quadrado, em metros
 const N = 20;           // 20 x 20 quadrados = 40 m x 40 m
 const DECK = 1;
 
-const GROUND_A = [0.70, 0.84, 0.96, 1];
+const GROUND_A = [0.60, 0.80, 0.90, 1];
 const GROUND_B = [0.45, 0.08, 0.15, 1];
+
+const RADIOUS = 0.3; // raio da roda 
+const WIDTH = 0.25;
+const MAX_STEER = 30;
+const STEER_SPEED = 60;
+const WHEELBASE = 1;
 
 const rover_state = {
     steer: 0,
-    speed: 2
-};
-const RADIOUS = 0.3; // raio da roda 
-const WIDTH = 0.25;
+    speed: 2,
+    x: 0,
+    z: 0,
+    heading: 0,
+    roll: 0,
+}
 
 //COLORS
 const METAL = [0.6, 0.6, 0.6, 1];
 const ARM_COLOUR = [0.9, 0.85, 0.75, 1];
 const MAST_COLOUR = [0.15, 0.15, 0.17, 1];
-const LENS_COLOUR = [0.2, 0.3, 0.6, 1];
 const ROCK_COLOUR = [0.35, 0.22, 0.18, 1];
 const BOX_COLOUR = [0.8, 0.55, 0.2, 1];
+
+const BOX_X = 0.6;
+const BOX_Z = 0.6;
+const BOX_H = 0.3;
+const BOX_WALL = 0.03;
+
+const GRAB_DISTANCE = 0.25;
+let gripper_closed = false;
+let held_rock = null;
+let samples = 0;
 
 // Rocks position: [x, z] on the floor, size [sx, sy, sz] , rotation Y
 const ROCKS = [
@@ -136,6 +153,14 @@ function build_mast() {
         ])
     ]);
 }
+
+function build_axle(id, x) {
+    return node("axle " + id, { t: [x, 0, 0] }, [
+        build_wheel(id + "l", 0, -0.85),   // esquerda
+        build_wheel(id + "r", 0, 0.85),    // direita
+    ]);
+}
+
 function build_wheel(id, x, z) {
     const face = Math.sign(z) * (WIDTH / 2 + 0.01);
     return node("steer " + id, { t: [x, RADIOUS, z] }, [
@@ -148,16 +173,13 @@ function build_wheel(id, x, z) {
 }
 
 function build_box() {
-    const BOX_X = 0.6;
-    const BOX_Z = 0.6;
-    const BOX_H = 0.3;
-    const BOX_WALL = 0.03;
+
     const out_x = BOX_X + 2 * BOX_WALL;
     const out_z = BOX_Z + 2 * BOX_WALL;
     const wx = (BOX_X + BOX_WALL) / 2;
     const wz = (BOX_Z + BOX_WALL) / 2;
 
-    return node("box", { t: [0.4, 1 + BOX_WALL, -0.25] }, [
+    return node("box", { t: [0.4, DECK + BOX_WALL, -0.25] }, [
         leaf("box floor", "cube", BOX_COLOUR, { t: [0, -BOX_WALL / 2, 0], s: [out_x, BOX_WALL, out_z] }),
         leaf("box front", "cube", BOX_COLOUR, { t: [wx, BOX_H / 2, 0], s: [BOX_WALL, BOX_H, BOX_Z] }),
         leaf("box back", "cube", BOX_COLOUR, { t: [-wx, BOX_H / 2, 0], s: [BOX_WALL, BOX_H, BOX_Z] }),
@@ -170,12 +192,9 @@ function build_box() {
 function build_rover() {
     return node("rover", {}, [
         leaf("body", "cube", [0.85, 0.75, 0.62, 1], { t: [0, 0.8, 0], s: [2.5, 0.4, 1.4] }),
-        build_wheel("fl", 1, -0.85),   // frente esquerda
-        build_wheel("fr", 1, 0.85),   // frente direita
-        build_wheel("ml", 0, -0.85),   // meio esquerda
-        build_wheel("mr", 0, 0.85),   // meio direita
-        build_wheel("rl", -1, -0.85),   // trÃ¡s esquerda
-        build_wheel("rr", -1, 0.85),    // trÃ¡s direita
+        build_axle("f", 1),     // frente
+        build_axle("m", 0),     // meio
+        build_axle("e", -1),    // trás
         build_mast(),
         build_box(),
         build_arm()
@@ -196,6 +215,54 @@ function build_scene() {
 
 
 // ---------------------------------------------------------------------------
+function position_of(n) {
+    const m = world(n);
+    return [m[0][3], m[1][3], m[2][3]];
+}
+
+function grab_rock() {
+    const tool = find(scene, "tool");
+    const p = position_of(tool);
+
+    // Só as pedras no chão (filhas da raiz) podem ser apanhadas;
+    // a translação delas é já a posição do centro no mundo
+    let best = null, best_d = GRAB_DISTANCE;
+    for (const c of scene.children) {
+        if (!c.name.startsWith("rock")) continue;
+        const t = c.transform.translation;
+        const d = Math.hypot(t[0] - p[0], t[1] - p[1], t[2] - p[2]);
+        if (d < best_d) { best = c; best_d = d; }
+    }
+    if (!best) return;
+
+    reparent(best, tool);
+    best.transform.translation = [0, 0, 0];     // fica no meio dos dedos; a escala mantém-se
+    held_rock = best;
+}
+
+function drop_rock() {
+    if (!held_rock) return;
+    const tool = find(scene, "tool");
+    const bin = find(scene, "box");
+    const p = position_of(tool);                // ponta da garra no mundo
+    const q = to_local(bin, p);                 // a mesma ponta, vista pela caixa
+    const half = held_rock.transform.scale[1] / 2;
+
+    // No referencial da caixa, a origem está no centro do fundo
+    if (Math.abs(q[0]) < BOX_X / 2 && Math.abs(q[2]) < BOX_Z / 2 && q[1] > 0) {
+        reparent(held_rock, bin);
+        held_rock.transform.translation = [q[0], half, q[2]];   // pousada no fundo, por baixo da garra
+        samples++;
+        document.getElementById("samples").textContent = "Samples: " + samples;
+    } else {
+        reparent(held_rock, scene);
+        held_rock.transform.translation = [p[0], half, p[2]];   // no chão, por baixo da garra
+    }
+    held_rock = null;
+}
+
+
+// ---------------------------------------------------------------------------
 // Input. Keys that act while held (driving, steering, the joints) are kept in
 // a set, and update() moves things by an amount proportional to the time
 // that has passed, so that the speed does not depend on the frame rate or on
@@ -207,6 +274,15 @@ const held = new Set();
 function on_key(key) {
     switch (key) {
         case '0':       // one view / four views
+            break;
+        case 'p':       // fechar / abrir a garra
+            gripper_closed = !gripper_closed;
+            find(scene, "finger a").transform.translation[0] = gripper_closed ? 0.12 : 0.22;
+            find(scene, "finger b").transform.translation[0] = gripper_closed ? -0.12 : -0.22;
+            if (gripper_closed) grab_rock();
+            else drop_rock();
+            break;
+        case 'x':
             break;
         case ' ':       // wireframe / solid / both
             break;
@@ -223,6 +299,41 @@ function update(dt) {
     const turret = find(scene, "turret");
     if (held.has('q')) turret.transform.rotation[1] += 45 * dt;
     if (held.has('e')) turret.transform.rotation[1] -= 45 * dt;
+    if (held.has('a')) rover_state.steer = Math.min(MAX_STEER, rover_state.steer + STEER_SPEED * dt);
+    if (held.has('d')) rover_state.steer = Math.max(-MAX_STEER, rover_state.steer - STEER_SPEED * dt);
+    for (const side of ["l", "r"]) {
+        find(scene, "steer f" + side).transform.rotation[1] = rover_state.steer;
+        find(scene, "steer e" + side).transform.rotation[1] = -rover_state.steer;
+    }
+
+    let v = 0;
+    if (held.has('w')) v += rover_state.speed;
+    if (held.has('s')) v -= rover_state.speed;
+    const dist = v * dt;                                  // distância percorrida neste frame
+
+    // Curvar: com a frente e a trás viradas em sentidos opostos, o centro da curva
+    // fica na linha do eixo do meio, a uma distância WHEELBASE / tan(steer)
+    const steer_rad = rover_state.steer * Math.PI / 180;
+    rover_state.heading += (dist * Math.tan(steer_rad) / WHEELBASE) * 180 / Math.PI;
+
+    // Avançar na direção para onde o rover está virado
+    const h = rover_state.heading * Math.PI / 180;
+    rover_state.x += dist * Math.cos(h);
+    rover_state.z -= dist * Math.sin(h);
+
+    // Rodas a girar: ângulo = distância / raio (negativo em Z para rolarem para +x)
+    rover_state.roll -= (dist / RADIOUS) * 180 / Math.PI;
+
+    // Aplicar ao grafo de cena
+    const rover = find(scene, "rover");
+    rover.transform.translation[0] = rover_state.x;
+    rover.transform.translation[2] = rover_state.z;
+    rover.transform.rotation[1] = rover_state.heading;
+
+    for (const id of ["fl", "fr", "ml", "mr", "el", "er"])
+        find(scene, "wheel " + id).transform.rotation[2] = rover_state.roll;
+
+
 }
 
 
