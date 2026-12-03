@@ -52,7 +52,12 @@ export function find(root, name) {
 }
 
 export function count_primitives(n) {
-    return (n.primitive ? 1 : 0) + n.children.reduce((sum, c) => sum + count_primitives(c), 0);
+    let count = 0;
+    if (n.primitive) count = 1;
+    for (const c of n.children) {
+        count += count_primitives(c);
+    }
+    return count;
 }
 
 export function world(n) {

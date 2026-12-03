@@ -213,8 +213,8 @@ function build_scene() {
     ]);
 }
 
-
 // ---------------------------------------------------------------------------
+
 function position_of(n) {
     const m = world(n);
     return [m[0][3], m[1][3], m[2][3]];
@@ -224,8 +224,6 @@ function grab_rock() {
     const tool = find(scene, "tool");
     const p = position_of(tool);
 
-    // Só as pedras no chão (filhas da raiz) podem ser apanhadas;
-    // a translação delas é já a posição do centro no mundo
     let best = null, best_d = GRAB_DISTANCE;
     for (const c of scene.children) {
         if (!c.name.startsWith("rock")) continue;
@@ -236,24 +234,23 @@ function grab_rock() {
     if (!best) return;
 
     reparent(best, tool);
-    best.transform.translation = [0, 0, 0];     // fica no meio dos dedos; a escala mantém-se
+    best.transform.translation = [0, 0, 0];
     held_rock = best;
 }
 
 function drop_rock() {
     if (!held_rock) return;
     const tool = find(scene, "tool");
-    const bin = find(scene, "box");
-    const p = position_of(tool);                // ponta da garra no mundo
-    const q = to_local(bin, p);                 // a mesma ponta, vista pela caixa
+    const box = find(scene, "box");
+    const p = position_of(tool);
+    const q = to_local(box, p);
     const half = held_rock.transform.scale[1] / 2;
 
-    // No referencial da caixa, a origem está no centro do fundo
+
     if (Math.abs(q[0]) < BOX_X / 2 && Math.abs(q[2]) < BOX_Z / 2 && q[1] > 0) {
-        reparent(held_rock, bin);
-        held_rock.transform.translation = [q[0], half, q[2]];   // pousada no fundo, por baixo da garra
-        samples++;
-        document.getElementById("samples").textContent = "Samples: " + samples;
+        reparent(held_rock, box);
+        held_rock.transform.translation = [q[0], half, q[2]];
+
     } else {
         reparent(held_rock, scene);
         held_rock.transform.translation = [p[0], half, p[2]];   // no chão, por baixo da garra
@@ -276,11 +273,7 @@ function on_key(key) {
         case '0':       // one view / four views
             break;
         case 'p':       // fechar / abrir a garra
-            gripper_closed = !gripper_closed;
-            find(scene, "finger a").transform.translation[0] = gripper_closed ? 0.12 : 0.22;
-            find(scene, "finger b").transform.translation[0] = gripper_closed ? -0.12 : -0.22;
-            if (gripper_closed) grab_rock();
-            else drop_rock();
+
             break;
         case 'x':
             break;
@@ -312,7 +305,6 @@ function update(dt) {
     const dist = v * dt;                                  // distância percorrida neste frame
 
     // Curvar: com a frente e a trás viradas em sentidos opostos, o centro da curva
-    // fica na linha do eixo do meio, a uma distância WHEELBASE / tan(steer)
     const steer_rad = rover_state.steer * Math.PI / 180;
     rover_state.heading += (dist * Math.tan(steer_rad) / WHEELBASE) * 180 / Math.PI;
 
@@ -321,10 +313,10 @@ function update(dt) {
     rover_state.x += dist * Math.cos(h);
     rover_state.z -= dist * Math.sin(h);
 
-    // Rodas a girar: ângulo = distância / raio (negativo em Z para rolarem para +x)
+    // Rodas a girar: ângulo = distância / raio 
     rover_state.roll -= (dist / RADIOUS) * 180 / Math.PI;
 
-    // Aplicar ao grafo de cena
+
     const rover = find(scene, "rover");
     rover.transform.translation[0] = rover_state.x;
     rover.transform.translation[2] = rover_state.z;
@@ -332,7 +324,6 @@ function update(dt) {
 
     for (const id of ["fl", "fr", "ml", "mr", "el", "er"])
         find(scene, "wheel " + id).transform.rotation[2] = rover_state.roll;
-
 
 }
 
