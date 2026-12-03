@@ -140,10 +140,10 @@ function build_mast() {
     return node("mast", { t: [0.95, DECK, 0.45] }, [
         leaf("mast pole", "cylinder", METAL, { t: [0, 0.6, 0], s: [0.06, 1.2, 0.06] }),
 
-        node("mast pan", { t: [0, 1.2, 0] }, [                      // vai rodar em Y
+        node("pan", { t: [0, 1.2, 0] }, [                      // vai rodar em Y
             leaf("pan joint", "cylinder", METAL, { t: [0, 0.03, 0], s: [0.1, 0.06, 0.1] }),
 
-            node("mast tilt", { t: [0, 0.14, 0] }, [                 // vai rodar em Z
+            node("tilt", { t: [0, 0.14, 0] }, [                 // vai rodar em Z
                 leaf("tilt joint", "cylinder", METAL, { r: [90, 0, 0], s: [0.08, 0.12, 0.08] }),
                 leaf("mast head", "cube", MAST_COLOUR, { t: [0.03, 0, 0], s: [0.18, 0.14, 0.34] }),
                 leaf("lens a", "cylinder", METAL, { t: [0.13, 0, 0.08], r: [0, 0, 90], s: [0.07, 0.04, 0.07] }),
@@ -222,13 +222,13 @@ function position_of(n) {
 
 function grab_rock() {
     const tool = find(scene, "tool");
-    const p = position_of(tool);
+    const position = position_of(tool);
 
     let best = null, best_d = GRAB_DISTANCE;
     for (const c of scene.children) {
         if (!c.name.startsWith("rock")) continue;
         const t = c.transform.translation;
-        const d = Math.hypot(t[0] - p[0], t[1] - p[1], t[2] - p[2]);
+        const d = Math.hypot(t[0] - position[0], t[1] - position[1], t[2] - position[2]);
         if (d < best_d) { best = c; best_d = d; }
     }
     if (!best) return;
@@ -272,10 +272,10 @@ function on_key(key) {
     switch (key) {
         case '0':       // one view / four views
             break;
-        case 'p':       // fechar / abrir a garra
-
-            break;
         case 'x':
+            rover_state.steer = 0;
+            break;
+        case 'p':  // close and open fingers 
             break;
         case ' ':       // wireframe / solid / both
             break;
@@ -289,9 +289,29 @@ function on_wheel(dy) {
 
 // dt: seconds since the last frame
 function update(dt) {
+    const TIME = 45 * dt;
+    if (held.has('i')) elbow.transform.rotation[1] += TIME;
+    if (held.has('k')) elbow.transform.rotation[1] -= TIME;
     const turret = find(scene, "turret");
-    if (held.has('q')) turret.transform.rotation[1] += 45 * dt;
-    if (held.has('e')) turret.transform.rotation[1] -= 45 * dt;
+    if (held.has('q')) turret.transform.rotation[1] += TIME;
+    if (held.has('e')) turret.transform.rotation[1] -= TIME;
+    const shoulder = find(scene, "shoulder");
+    if (held.has('u')) shoulder.transform.rotation[1] += TIME;
+    if (held.has('j')) shoulder.transform.rotation[1] -= TIME;
+    const elbow = find(scene, "elbow");
+    if (held.has('i')) elbow.transform.rotation[1] += TIME;
+    if (held.has('k')) elbow.transform.rotation[1] -= TIME;
+    const wrist = find(scene, "wrist");
+    if (held.has('o')) wrist.transform.rotation[1] += TIME;
+    if (held.has('l')) wrist.transform.rotation[1] -= TIME;
+
+    const pan = find(scene, "pan");
+    if (held.has('f')) pan.transform.rotation[1] += TIME;
+    if (held.has('h')) pan.transform.rotation[1] -= TIME;
+    const tilt = find(scene, "tilt");
+    if (held.has('t')) tilt.transform.rotation[1] += TIME;
+    if (held.has('g')) tilt.transform.rotation[1] -= TIME;
+
     if (held.has('a')) rover_state.steer = Math.min(MAX_STEER, rover_state.steer + STEER_SPEED * dt);
     if (held.has('d')) rover_state.steer = Math.max(-MAX_STEER, rover_state.steer - STEER_SPEED * dt);
     for (const side of ["l", "r"]) {
