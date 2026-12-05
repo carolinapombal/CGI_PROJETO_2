@@ -18,6 +18,14 @@ let gl;
 let program;
 
 const PRIMITIVES = { cube: CUBE, sphere: SPHERE, cylinder: CYLINDER, pyramid: PYRAMID, torus: TORUS };
+//LIMITS
+const TURRET_MIN = -180, TURRET_MAX = 180;
+const SHOULDER_MIN = -90, SHOULDER_MAX = 30;    // não atravessa o deck
+const ELBOW_MIN = -150, ELBOW_MAX = 0;
+const WRIST_MIN = -90, WRIST_MAX = 90;
+const PAN_MIN = -170, PAN_MAX = 170;
+const TILT_MIN = -60, TILT_MAX = 60;            // a câmara não olha para dentro do mastro
+
 
 let scene;
 let zoom = 3;           // half the height of the view, in world units
@@ -30,7 +38,7 @@ const GROUND_B = [0.45, 0.08, 0.15, 1];
 
 const RADIOUS = 0.3; // raio da roda 
 const WIDTH = 0.25;
-const MAX_STEER = 30;
+const MAX_STEER = 35;
 const STEER_SPEED = 60;
 const WHEELBASE = 1;
 
@@ -50,6 +58,7 @@ const MAST_COLOUR = [0.15, 0.15, 0.17, 1];
 const ROCK_COLOUR = [0.35, 0.22, 0.18, 1];
 const BOX_COLOUR = [0.8, 0.55, 0.2, 1];
 
+//BOX
 const BOX_X = 0.6;
 const BOX_Z = 0.6;
 const BOX_H = 0.3;
@@ -276,7 +285,39 @@ function on_key(key) {
             rover_state.steer = 0;
             break;
         case 'p':  // close and open fingers 
-            break;
+            /*if (!gripper_closed) { 
+                grab_rock();
+                gripper_closed = true;
+            } else {
+                drop_rock();
+                gripper_closed = false;
+            }*/
+
+            const finger_a = find(scene, "finger a");
+            const finger_b = find(scene, "finger b");
+            if (!gripper_closed) {
+                // fechar: tenta apanhar uma rocha
+                grab_rock();
+                gripper_closed = true;
+                if (held_rock) {
+                    // os dedos encostam à rocha
+                    const s = held_rock.transform.scale;
+                    const half = Math.max(s[0], s[2]) / 2 + 0.015;
+                    finger_a.transform.translation[0] = half;
+                    finger_b.transform.translation[0] = -half;
+                } else {
+                    // sem rocha: os dedos juntam-se
+                    finger_a.transform.translation[0] = 0.03;
+                    finger_b.transform.translation[0] = -0.03;
+                }
+            } else {
+                // abrir: larga a rocha
+                drop_rock();
+                gripper_closed = false;
+                finger_a.transform.translation[0] = 0.22;
+                finger_b.transform.translation[0] = -0.22;
+                break;
+            }
         case ' ':       // wireframe / solid / both
             break;
     }
@@ -290,27 +331,31 @@ function on_wheel(dy) {
 // dt: seconds since the last frame
 function update(dt) {
     const TIME = 45 * dt;
-    if (held.has('i')) elbow.transform.rotation[1] += TIME;
-    if (held.has('k')) elbow.transform.rotation[1] -= TIME;
+
+
     const turret = find(scene, "turret");
-    if (held.has('q')) turret.transform.rotation[1] += TIME;
-    if (held.has('e')) turret.transform.rotation[1] -= TIME;
+    if (held.has('q')) turret.transform.rotation[1] = Math.min(TURRET_MAX, turret.transform.rotation[1] + TIME);
+    if (held.has('e')) turret.transform.rotation[1] = Math.max(TURRET_MIN, turret.transform.rotation[1] - TIME);
+
     const shoulder = find(scene, "shoulder");
-    if (held.has('u')) shoulder.transform.rotation[1] += TIME;
-    if (held.has('j')) shoulder.transform.rotation[1] -= TIME;
+    if (held.has('u')) shoulder.transform.rotation[2] = Math.min(SHOULDER_MAX, shoulder.transform.rotation[2] + TIME);
+    if (held.has('j')) shoulder.transform.rotation[2] = Math.max(SHOULDER_MIN, shoulder.transform.rotation[2] - TIME);
+
     const elbow = find(scene, "elbow");
-    if (held.has('i')) elbow.transform.rotation[1] += TIME;
-    if (held.has('k')) elbow.transform.rotation[1] -= TIME;
+    if (held.has('i')) elbow.transform.rotation[2] = Math.min(ELBOW_MAX, elbow.transform.rotation[2] + TIME);
+    if (held.has('k')) elbow.transform.rotation[2] = Math.max(ELBOW_MIN, elbow.transform.rotation[2] - TIME);
+
     const wrist = find(scene, "wrist");
-    if (held.has('o')) wrist.transform.rotation[1] += TIME;
-    if (held.has('l')) wrist.transform.rotation[1] -= TIME;
+    if (held.has('o')) wrist.transform.rotation[2] = Math.min(WRIST_MAX, wrist.transform.rotation[2] + TIME);
+    if (held.has('l')) wrist.transform.rotation[2] = Math.max(WRIST_MIN, wrist.transform.rotation[2] - TIME);
 
     const pan = find(scene, "pan");
-    if (held.has('f')) pan.transform.rotation[1] += TIME;
-    if (held.has('h')) pan.transform.rotation[1] -= TIME;
+    if (held.has('f')) pan.transform.rotation[1] = Math.min(PAN_MAX, pan.transform.rotation[1] + TIME);
+    if (held.has('h')) pan.transform.rotation[1] = Math.max(PAN_MIN, pan.transform.rotation[1] - TIME);
+
     const tilt = find(scene, "tilt");
-    if (held.has('t')) tilt.transform.rotation[1] += TIME;
-    if (held.has('g')) tilt.transform.rotation[1] -= TIME;
+    if (held.has('t')) tilt.transform.rotation[2] = Math.min(TILT_MAX, tilt.transform.rotation[2] + TIME);
+    if (held.has('g')) tilt.transform.rotation[2] = Math.max(TILT_MIN, tilt.transform.rotation[2] - TIME);
 
     if (held.has('a')) rover_state.steer = Math.min(MAX_STEER, rover_state.steer + STEER_SPEED * dt);
     if (held.has('d')) rover_state.steer = Math.max(-MAX_STEER, rover_state.steer - STEER_SPEED * dt);
@@ -349,6 +394,19 @@ function update(dt) {
 
 
 // ---------------------------------------------------------------------------
+
+// Contador de amostras no canto do ecrã
+let hud;
+function setup_hud() {
+    hud = document.createElement("div");
+    hud.style.cssText = "position:absolute; top:10px; left:10px; color:white;" +
+        "font:16px sans-serif; background:rgba(0,0,0,0.5); padding:6px 10px; border-radius:4px;";
+    document.body.appendChild(hud);
+    update_hud();
+}
+function update_hud() {
+    if (hud) hud.textContent = "Amostras no contentor: " + samples;
+}
 
 function resize() {
     canvas.width = window.innerWidth;
