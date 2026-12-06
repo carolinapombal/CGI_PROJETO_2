@@ -41,7 +41,6 @@ const TURRET_MAX = 180;
 const SHOULDER_MIN = -90, SHOULDER_MAX = 20;
 const SHOULDER_BACK = -20;
 const ELBOW_MIN = -150, ELBOW_MAX = 0;
-const ELBOW_BACK = -70;
 const WRIST_MIN = -90, WRIST_MAX = 90;
 const PAN_MIN = -170, PAN_MAX = 170;
 const TILT_MIN = -60, TILT_MAX = 60;            // a câmara não olha para dentro do mastro

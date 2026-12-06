@@ -13,10 +13,6 @@ import * as STACK from "../../libs/stack.js";
  * has children. Every node knows its parent, so that the chain of
  * transformations from the root down to any node can be followed.
  *
- * Still to write (see the project description):
- *  - world(n): from the node's coordinate system to the world's;
- *  - to_local(n, p): a point given in world coordinates, seen from the node;
- *  - moving a node under a new parent.
  */
 
 export function node(name, { t = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1] } = {}, children = []) {
