@@ -1,5 +1,5 @@
 import { loadShadersFromURLS, buildProgramFromSources, setupWebGL } from "../../libs/utils.js";
-import { flatten, lookAt, ortho, vec3 } from "../../libs/MV.js";
+import { flatten, lookAt, ortho, perspective, vec3 } from "../../libs/MV.js";
 import * as STACK from "../../libs/stack.js";
 
 import * as CUBE from "../../libs/objects/cube.js";
@@ -16,8 +16,16 @@ let canvas;
 let gl;
 
 let program;
+let four_views = true;   // true: quatro vistas; false: só uma
+let current_view = 0;
+let display_mode = 0;
+let primitive_mode;
+let black_lines = false;
+let perspective_on = false;
+const FOVY = 45;
 
 const PRIMITIVES = { cube: CUBE, sphere: SPHERE, cylinder: CYLINDER, pyramid: PYRAMID, torus: TORUS };
+
 //LIMITS
 const TURRET_MIN = -180, TURRET_MAX = 180;
 const SHOULDER_MIN = -90, SHOULDER_MAX = 30;    // não atravessa o deck
@@ -33,8 +41,8 @@ const TILE = 2;         // lado de cada quadrado, em metros
 const N = 20;           // 20 x 20 quadrados = 40 m x 40 m
 const DECK = 1;
 
-const GROUND_A = [0.60, 0.80, 0.90, 1];
-const GROUND_B = [0.45, 0.08, 0.15, 1];
+const GROUND_A = [0.45, 0.75, 0.35, 1];
+const GROUND_B = [0.10, 0.35, 0.12, 1];
 
 const RADIOUS = 0.3; // raio da roda 
 const WIDTH = 0.25;
@@ -255,16 +263,53 @@ function drop_rock() {
     const q = to_local(box, p);
     const half = held_rock.transform.scale[1] / 2;
 
-
     if (Math.abs(q[0]) < BOX_X / 2 && Math.abs(q[2]) < BOX_Z / 2 && q[1] > 0) {
         reparent(held_rock, box);
         held_rock.transform.translation = [q[0], half, q[2]];
-
     } else {
         reparent(held_rock, scene);
         held_rock.transform.translation = [p[0], half, p[2]];   // no chão, por baixo da garra
     }
     held_rock = null;
+}
+
+// ---------------------------------------------------------------------------
+// VIEWS
+// ---------------------------------------------------------------------------
+
+function eye_distance() {
+    return zoom / Math.tan(FOVY / 2 * Math.PI / 180);
+}
+
+function viewport_of(v) {
+    const W = canvas.width, H = canvas.height;
+    if (!four_views) return [0, 0, W, H];
+
+    const w = Math.floor(W / 2);
+    const h = Math.floor(H / 2);
+    if (v == 0) return [0, H - h, w, h];
+    if (v == 1) return [w, H - h, W - w, h];
+    if (v == 2) return [0, 0, w, H - h];
+    return [w, 0, W - w, H - h];
+
+}
+
+function view_matrix(v) {
+    const target = vec3(rover_state.x, 1, rover_state.z);
+    const d = eye_distance();
+    if (v == 0) return lookAt(vec3(target[0], 1, target[2] + d), target, vec3(0, 1, 0));       // frente
+    if (v == 1) return lookAt(vec3(target[0] - d, 1, target[2]), target, vec3(0, 1, 0));       // esquerda
+    if (v == 2) return lookAt(vec3(target[0], 1 + d, target[2]), target, vec3(0, 0, -1));      // topo
+    const k = d / Math.sqrt(3);                                                                // quarta (diagonal)
+    return lookAt(vec3(target[0] + k, 1 + k, target[2] + k), target, vec3(0, 1, 0));
+}
+
+function projection_matrix(aspect) {
+    const far = eye_distance() + 100;
+    if (perspective_on)
+        return perspective(FOVY, aspect, 0.1, far);
+    else
+        return ortho(-aspect * zoom, aspect * zoom, -zoom, zoom, -100, far);
 }
 
 
@@ -279,46 +324,59 @@ const held = new Set();
 
 function on_key(key) {
     switch (key) {
-        case '0':       // one view / four views
+        case '0':       // uma vista / quatro vistas
+            four_views = !four_views;
+            break;
+        case '1':       // frente
+            current_view = 0;
+            four_views = false;
+            break;
+        case '2':       // esquerda
+            current_view = 1;
+            four_views = false;
+            break;
+        case '3':       // topo
+            current_view = 2;
+            four_views = false;
+            break;
+        case '4':       // quarta vista
+            current_view = 3;
+            four_views = false;
+            break;
+        case '7':
+            break;
+        case '9':
+            perspective_on = !perspective_on;
+            break;
+        case 'r':
             break;
         case 'x':
             rover_state.steer = 0;
             break;
         case 'p':  // close and open fingers 
-            /*if (!gripper_closed) { 
-                grab_rock();
-                gripper_closed = true;
-            } else {
-                drop_rock();
-                gripper_closed = false;
-            }*/
-
             const finger_a = find(scene, "finger a");
             const finger_b = find(scene, "finger b");
             if (!gripper_closed) {
-                // fechar: tenta apanhar uma rocha
                 grab_rock();
                 gripper_closed = true;
                 if (held_rock) {
-                    // os dedos encostam à rocha
                     const s = held_rock.transform.scale;
                     const half = Math.max(s[0], s[2]) / 2 + 0.015;
                     finger_a.transform.translation[0] = half;
                     finger_b.transform.translation[0] = -half;
                 } else {
-                    // sem rocha: os dedos juntam-se
                     finger_a.transform.translation[0] = 0.03;
                     finger_b.transform.translation[0] = -0.03;
                 }
             } else {
-                // abrir: larga a rocha
                 drop_rock();
                 gripper_closed = false;
                 finger_a.transform.translation[0] = 0.22;
                 finger_b.transform.translation[0] = -0.22;
-                break;
             }
+            break;
         case ' ':       // wireframe / solid / both
+            display_mode = (display_mode + 1) % 3;
             break;
     }
 }
@@ -367,20 +425,16 @@ function update(dt) {
     let v = 0;
     if (held.has('w')) v += rover_state.speed;
     if (held.has('s')) v -= rover_state.speed;
-    const dist = v * dt;                                  // distância percorrida neste frame
+    const dist = v * dt;
 
-    // Curvar: com a frente e a trás viradas em sentidos opostos, o centro da curva
     const steer_rad = rover_state.steer * Math.PI / 180;
     rover_state.heading += (dist * Math.tan(steer_rad) / WHEELBASE) * 180 / Math.PI;
 
-    // Avançar na direção para onde o rover está virado
     const h = rover_state.heading * Math.PI / 180;
     rover_state.x += dist * Math.cos(h);
     rover_state.z -= dist * Math.sin(h);
 
-    // Rodas a girar: ângulo = distância / raio 
     rover_state.roll -= (dist / RADIOUS) * 180 / Math.PI;
-
 
     const rover = find(scene, "rover");
     rover.transform.translation[0] = rover_state.x;
@@ -392,10 +446,8 @@ function update(dt) {
 
 }
 
-
 // ---------------------------------------------------------------------------
 
-// Contador de amostras no canto do ecrã
 let hud;
 function setup_hud() {
     hud = document.createElement("div");
@@ -412,11 +464,14 @@ function resize() {
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
 }
+function key_of(event) {
+    if (event.key.length == 1)
+        return event.key.toLowerCase();
+    else
+        return event.key;
+}
 
 function setup_input() {
-    // Single characters are taken in lower case, so that caps lock or shift
-    // do not leave a key held forever
-    const key_of = event => event.key.length == 1 ? event.key.toLowerCase() : event.key;
     window.addEventListener("keydown", (event) => {
         if (!event.repeat) on_key(key_of(event));
         held.add(key_of(event));
@@ -425,7 +480,7 @@ function setup_input() {
     window.addEventListener("blur", () => held.clear());
     canvas.addEventListener("wheel", (event) => {
         on_wheel(event.deltaY);
-        event.preventDefault();     // don't let the page scroll as well
+        event.preventDefault();
     });
 }
 
@@ -448,7 +503,7 @@ function setup(shaders) {
     window.addEventListener("resize", resize);
     setup_input();
 
-    gl.clearColor(0.1, 0.1, 0.12, 1.0);
+    gl.clearColor(0.55, 0.75, 0.95, 1.0);
     gl.enable(gl.DEPTH_TEST);
 
     window.requestAnimationFrame(animate);
@@ -456,8 +511,34 @@ function setup(shaders) {
 
 function draw_primitive(primitive, mv) {
     gl.uniformMatrix4fv(gl.getUniformLocation(program, "u_model_view"), false, flatten(mv));
-    gl.uniform4fv(gl.getUniformLocation(program, "u_color"), primitive.colour);
-    PRIMITIVES[primitive.geometry].draw(gl, program, gl.TRIANGLES);
+    if (black_lines)
+        gl.uniform4fv(gl.getUniformLocation(program, "u_color"), [0, 0, 0, 1]);
+    else
+        gl.uniform4fv(gl.getUniformLocation(program, "u_color"), primitive.colour);
+    PRIMITIVES[primitive.geometry].draw(gl, program, primitive_mode);
+}
+
+function draw_scene(V, P) {
+    gl.uniformMatrix4fv(gl.getUniformLocation(program, "u_projection"), false, flatten(P));
+
+    if (display_mode == 0 || display_mode == 2) {
+        primitive_mode = gl.TRIANGLES;
+        black_lines = false;
+        if (display_mode == 2) {
+            gl.enable(gl.POLYGON_OFFSET_FILL);
+            gl.polygonOffset(1, 1);
+        }
+        STACK.loadMatrix(V);
+        draw(scene, draw_primitive);
+        gl.disable(gl.POLYGON_OFFSET_FILL);
+    }
+
+    if (display_mode == 1 || display_mode == 2) {
+        primitive_mode = gl.LINES;
+        black_lines = (display_mode == 2);
+        STACK.loadMatrix(V);
+        draw(scene, draw_primitive);
+    }
 }
 
 let last_time;
@@ -469,21 +550,21 @@ function animate(time) {
     last_time = time;
     update(dt);
 
-    // One view only, over the whole canvas: an axonometric view, as an
-    // example, without distortion whatever the shape of the window
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    const aspect = canvas.width / canvas.height;
-    const V = lookAt(vec3(10, 8, 10), vec3(0, 0, 0), vec3(0, 1, 0));
-    const P = ortho(-aspect * zoom, aspect * zoom, -zoom, zoom, -100, 100);
+    let views;
+    if (four_views) views = [0, 1, 2, 3];
+    else views = [current_view];
 
     gl.useProgram(program);
-    gl.uniformMatrix4fv(gl.getUniformLocation(program, "u_projection"), false, flatten(P));
-
-    STACK.loadMatrix(V);
-    draw(scene, draw_primitive);
-
+    for (const v of views) {
+        const vp = viewport_of(v);
+        gl.viewport(vp[0], vp[1], vp[2], vp[3]);
+        const aspect = vp[2] / vp[3];
+        const P = projection_matrix(aspect);
+        draw_scene(view_matrix(v), P);
+    }
     gl.useProgram(null);
 }
 
