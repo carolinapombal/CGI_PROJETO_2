@@ -23,6 +23,8 @@ let primitive_mode;
 let black_lines = false;
 let perspective_on = false;
 const FOVY = 45;
+let theta = 45;
+let gamma = 35.26;
 
 const PRIMITIVES = { cube: CUBE, sphere: SPHERE, cylinder: CYLINDER, pyramid: PYRAMID, torus: TORUS };
 
@@ -266,6 +268,8 @@ function drop_rock() {
     if (Math.abs(q[0]) < BOX_X / 2 && Math.abs(q[2]) < BOX_Z / 2 && q[1] > 0) {
         reparent(held_rock, box);
         held_rock.transform.translation = [q[0], half, q[2]];
+        samples++;
+        update_hud();
     } else {
         reparent(held_rock, scene);
         held_rock.transform.translation = [p[0], half, p[2]];   // no chão, por baixo da garra
@@ -378,6 +382,11 @@ function on_key(key) {
         case ' ':       // wireframe / solid / both
             display_mode = (display_mode + 1) % 3;
             break;
+        case 'c':       // mostrar / esconder os comandos
+            help_visible = !help_visible;
+            if (help_visible) help.style.display = "block";
+            else help.style.display = "none";
+            break;
     }
 }
 
@@ -444,6 +453,86 @@ function update(dt) {
     for (const id of ["fl", "fr", "ml", "mr", "el", "er"])
         find(scene, "wheel " + id).transform.rotation[2] = rover_state.roll;
 
+
+}
+// ---------------------------------------------------------------------------
+// COMANDS AND VIEWS LABLES
+// ---------------------------------------------------------------------------
+
+const VIEW_NAMES = ["Front", "Left", "Top"];
+const labels = [];
+
+function setup_labels() {
+    for (let i = 0; i < 4; i++) {
+        const div = document.createElement("div");
+        div.style.cssText = "position:absolute; color:white; font:14px sans-serif;" +
+            "background:rgba(0,0,0,0.5); padding:3px 8px; border-radius:4px;";
+        document.body.appendChild(div);
+        labels.push(div);
+    }
+}
+
+function axis_factors() {
+    const t = theta * Math.PI / 180;
+    const g = gamma * Math.PI / 180;
+    const fx = Math.sqrt(Math.cos(t) ** 2 + (Math.sin(t) * Math.sin(g)) ** 2);
+    const fy = Math.abs(Math.cos(g));
+    const fz = Math.sqrt(Math.sin(t) ** 2 + (Math.cos(t) * Math.sin(g)) ** 2);
+    return [fx, fy, fz];
+}
+
+function axonometric_type(f) {
+    const xy = Math.abs(f[0] - f[1]) < 0.01;
+    const xz = Math.abs(f[0] - f[2]) < 0.01;
+    const yz = Math.abs(f[1] - f[2]) < 0.01;
+    if (xy && xz) return "isometric";
+    if (xy || xz || yz) return "dimetric";
+    return "trimetric";
+}
+
+function label_text(v) {
+    let proj;
+    if (perspective_on) proj = "perspective";
+    else proj = "parallel";
+
+    if (v < 3) return VIEW_NAMES[v] + " (" + proj + ")";
+
+    const angles = "θ=" + theta.toFixed(1) + "° γ=" + gamma.toFixed(1) + "°";
+    if (perspective_on) return "Perspective " + angles;
+
+    const f = axis_factors();
+    return "Axonometric – " + axonometric_type(f) + " " + angles +
+        " (" + f[0].toFixed(2) + " : " + f[1].toFixed(2) + " : " + f[2].toFixed(2) + ")";
+}
+
+let help;
+let help_visible = true;
+
+function setup_help() {
+    help = document.createElement("div");
+    help.style.cssText = "position:absolute; bottom:10px; left:10px; color:white;" +
+        "font:13px monospace; background:rgba(0,0,0,0.6); padding:8px 12px;" +
+        "border-radius:4px; white-space:pre; line-height:1.4;";
+    help.textContent =
+        "w / s      drive forward / back\n" +
+        "a / d      steer  (x: straighten)\n" +
+        "q / e      arm turret\n" +
+        "u / j      shoulder\n" +
+        "i / k      elbow\n" +
+        "o / l      wrist\n" +
+        "p          close / open gripper\n" +
+        "f / h      mast pan\n" +
+        "t / g      mast tilt\n" +
+        "0          one view / four views\n" +
+        "1 2 3 4    front / left / top / fourth view\n" +
+        "9          parallel / perspective\n" +
+        "space      solid / wireframe / both\n" +
+        "wheel      zoom\n" +
+        "c          hide these commands\n" +
+        "7          isometric / dimetric / trimetric\n" +
+        "arrows     change θ and γ (fourth view)\n" +
+        "r          reset zoom and angles\n";
+    document.body.appendChild(help);
 }
 
 // ---------------------------------------------------------------------------
@@ -451,13 +540,14 @@ function update(dt) {
 let hud;
 function setup_hud() {
     hud = document.createElement("div");
-    hud.style.cssText = "position:absolute; top:10px; left:10px; color:white;" +
+    hud.style.cssText = "position:absolute; bottom:10px; right:10px; color:white;" +
         "font:16px sans-serif; background:rgba(0,0,0,0.5); padding:6px 10px; border-radius:4px;";
     document.body.appendChild(hud);
     update_hud();
 }
+
 function update_hud() {
-    if (hud) hud.textContent = "Amostras no contentor: " + samples;
+    if (hud) hud.textContent = "Samples in box: " + samples;
 }
 
 function resize() {
@@ -502,6 +592,9 @@ function setup(shaders) {
     resize();
     window.addEventListener("resize", resize);
     setup_input();
+    setup_hud();
+    setup_labels();
+    setup_help();
 
     gl.clearColor(0.55, 0.75, 0.95, 1.0);
     gl.enable(gl.DEPTH_TEST);
@@ -557,6 +650,8 @@ function animate(time) {
     if (four_views) views = [0, 1, 2, 3];
     else views = [current_view];
 
+    for (let i = 0; i < 4; i++) labels[i].style.display = "none";
+
     gl.useProgram(program);
     for (const v of views) {
         const vp = viewport_of(v);
@@ -564,6 +659,11 @@ function animate(time) {
         const aspect = vp[2] / vp[3];
         const P = projection_matrix(aspect);
         draw_scene(view_matrix(v), P);
+
+        labels[v].style.display = "block";
+        labels[v].style.left = (vp[0] + 10) + "px";
+        labels[v].style.top = (canvas.height - vp[1] - vp[3] + 10) + "px";
+        labels[v].textContent = label_text(v);
     }
     gl.useProgram(null);
 }
