@@ -713,8 +713,8 @@ function setup_help() {
         "font:13px monospace; background:rgba(0,0,0,0.6); padding:8px 12px;" +
         "border-radius:4px; white-space:pre; line-height:1.4;";
     help.textContent =
-        "w / s      drive forward / back\n" +
-        "a / d      steer  (x: straighten)\n" +
+        "w / s      drive forward/backward\n" +
+        "a / d      steer left/right (x: straighten)\n" +
         "q / e      arm turret\n" +
         "u / j      shoulder\n" +
         "i / k      elbow\n" +
