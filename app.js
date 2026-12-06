@@ -1,5 +1,6 @@
 import { loadShadersFromURLS, buildProgramFromSources, setupWebGL } from "../../libs/utils.js";
-import { flatten, lookAt, ortho, perspective, vec3 } from "../../libs/MV.js";
+import { flatten, lookAt, ortho, perspective, vec3, vec4, mult, normalMatrix } from "../../libs/MV.js";
+import { GUI } from "../../libs/dat.gui.module.js";
 import * as STACK from "../../libs/stack.js";
 
 import * as CUBE from "../../libs/objects/cube.js";
@@ -23,8 +24,16 @@ let primitive_mode;
 let black_lines = false;
 let perspective_on = false;
 const FOVY = 45;
-let theta = 45;
-let gamma = 35.26;
+// theta = 45, gamma = atan(1/sqrt 2) é isometrica; theta = 45 com outro gamma
+// é diametrica (2 fatores iguais); outro caso é trimetica
+const PRESETS = [
+    { name: "isometric", theta: 45, gamma: 35.264 },
+    { name: "dimetric", theta: 45, gamma: 20 },
+    { name: "trimetric", theta: 30, gamma: 20 },
+];
+let preset = 0;
+let theta = PRESETS[0].theta;
+let gamma = PRESETS[0].gamma;
 
 const PRIMITIVES = { cube: CUBE, sphere: SPHERE, cylinder: CYLINDER, pyramid: PYRAMID, torus: TORUS };
 
@@ -38,13 +47,19 @@ const TILT_MIN = -60, TILT_MAX = 60;            // a câmara não olha para dent
 
 
 let scene;
-let zoom = 3;           // half the height of the view, in world units
+const ZOOM_0 = 3;
+let zoom = ZOOM_0;      // metade da altura da visualização, em unidades de mundo
 const TILE = 2;         // lado de cada quadrado, em metros
 const N = 20;           // 20 x 20 quadrados = 40 m x 40 m
 const DECK = 1;
 
-const GROUND_A = [0.45, 0.75, 0.35, 1];
-const GROUND_B = [0.10, 0.35, 0.12, 1];
+// Kd também é a cor utilizada quando a iluminação está desligada.
+function mat(rgb, ks = 0.2, shininess = 20) {
+    return { Ka: rgb, Kd: rgb, Ks: [ks, ks, ks], shininess: shininess };
+}
+
+const GROUND_A = mat([0.45, 0.75, 0.35], 0.05, 5);
+const GROUND_B = mat([0.10, 0.35, 0.12], 0.05, 5);
 
 const RADIOUS = 0.3; // raio da roda 
 const WIDTH = 0.25;
@@ -62,13 +77,26 @@ const rover_state = {
 }
 
 //COLORS
-const METAL = [0.6, 0.6, 0.6, 1];
-const ARM_COLOUR = [0.9, 0.85, 0.75, 1];
-const MAST_COLOUR = [0.15, 0.15, 0.17, 1];
-const ROCK_COLOUR = [0.35, 0.22, 0.18, 1];
-const BOX_COLOUR = [0.8, 0.55, 0.2, 1];
+const METAL = mat([0.6, 0.6, 0.62], 0.9, 100);
+const ARM_COLOUR = mat([0.9, 0.85, 0.75], 0.4, 40);      // paint
+const MAST_COLOUR = mat([0.15, 0.15, 0.17], 0.5, 60);
+const ROCK_COLOUR = mat([0.35, 0.22, 0.18], 0.08, 8);
+const BOX_COLOUR = mat([0.8, 0.55, 0.2], 0.3, 30);
+const TYRE = mat([0.1, 0.1, 0.1], 0.05, 4);
+const SPOKE = mat([0.6, 0.6, 0.6], 0.8, 80);
+const LAMP = { Ka: [1, 1, 0.8], Kd: [1, 1, 0.8], Ks: [0, 0, 0], shininess: 1 };
+const PANEL = mat([0.1, 0.15, 0.4], 0.8, 90);            
 
-//BOX
+// Materiais que o usuário pode escolher para o corpo do rover
+const BODY_MATERIALS = {
+    paint: mat([0.85, 0.75, 0.62], 0.4, 40),
+    metal: { Ka: [0.35, 0.35, 0.38], Kd: [0.5, 0.5, 0.55], Ks: [0.95, 0.95, 0.95], shininess: 120 },
+    gold: { Ka: [0.25, 0.2, 0.07], Kd: [0.75, 0.6, 0.22], Ks: [0.9, 0.8, 0.4], shininess: 80 },
+    plastic: { Ka: [0.5, 0.1, 0.1], Kd: [0.7, 0.1, 0.1], Ks: [0.6, 0.6, 0.6], shininess: 60 },
+    matte: mat([0.5, 0.5, 0.55], 0.0, 1),
+};
+
+
 const BOX_X = 0.6;
 const BOX_Z = 0.6;
 const BOX_H = 0.3;
@@ -79,7 +107,7 @@ let gripper_closed = false;
 let held_rock = null;
 let samples = 0;
 
-// Rocks position: [x, z] on the floor, size [sx, sy, sz] , rotation Y
+// Posição das rochas: [x, z] no chão, tamanho [sx, sy, sz], rotação em Y
 const ROCKS = [
     { p: [2.2, 0.3], s: [0.30, 0.20, 0.25], ry: 20 },
     { p: [3.0, -0.8], s: [0.25, 0.18, 0.35], ry: 70 },
@@ -123,7 +151,7 @@ function build_ground() {
 }
 
 
-const ARM_RADIOUS = 0.15; // For the base
+const ARM_RADIOUS = 0.15; 
 const ARM_BASE = [1.25 + ARM_RADIOUS, 0.6, 0];
 
 function build_arm() {
@@ -147,7 +175,11 @@ function build_arm() {
                     node("finger b", { t: [-0.22, 0.075, 0] }, [
                         leaf("finger b box", "cube", ARM_COLOUR, { t: [0, 0.125, 0], s: [0.03, 0.25, 0.1] })
                     ]),
-                    node("tool", { t: [0, 0.2, 0] })
+                    node("tool", { t: [0, 0.2, 0] }),
+                    // work light: points where the gripper points
+                    node("work light", { t: [0, 0.06, 0.1] }, [
+                        leaf("work lamp", "sphere", LAMP, { s: [0.05, 0.05, 0.05] })
+                    ])
                 ])
             ])
         ])
@@ -184,9 +216,9 @@ function build_wheel(id, x, z) {
     const face = Math.sign(z) * (WIDTH / 2 + 0.01);
     return node("steer " + id, { t: [x, RADIOUS, z] }, [
         node("wheel " + id, {}, [
-            leaf("tyre " + id, "cylinder", [0.1, 0.1, 0.1, 1], { r: [90, 0, 0], s: [2 * RADIOUS, WIDTH, 2 * RADIOUS] }),
-            leaf("spoke a " + id, "cube", [0.6, 0.6, 0.6, 1], { t: [0, 0, face], s: [1.8 * RADIOUS, 0.05, 0.02] }),
-            leaf("spoke b " + id, "cube", [0.6, 0.6, 0.6, 1], { t: [0, 0, face], r: [0, 0, 90], s: [1.8 * RADIOUS, 0.05, 0.02] }),
+            leaf("tyre " + id, "cylinder", TYRE, { r: [90, 0, 0], s: [2 * RADIOUS, WIDTH, 2 * RADIOUS] }),
+            leaf("spoke a " + id, "cube", SPOKE, { t: [0, 0, face], s: [1.8 * RADIOUS, 0.05, 0.02] }),
+            leaf("spoke b " + id, "cube", SPOKE, { t: [0, 0, face], r: [0, 0, 90], s: [1.8 * RADIOUS, 0.05, 0.02] }),
         ])
     ]);
 }
@@ -210,21 +242,23 @@ function build_box() {
 
 function build_rover() {
     return node("rover", {}, [
-        leaf("body", "cube", [0.85, 0.75, 0.62, 1], { t: [0, 0.8, 0], s: [2.5, 0.4, 1.4] }),
+        leaf("body", "cube", BODY_MATERIALS.paint, { t: [0, 0.8, 0], s: [2.5, 0.4, 1.4] }),
         build_axle("f", 1),     // frente
         build_axle("m", 0),     // meio
         build_axle("e", -1),    // trás
+        leaf("solar panel", "cube", PANEL, { t: [-0.7, DECK + 0.02, 0], s: [0.9, 0.04, 1.0] }),
         build_mast(),
         build_box(),
-        build_arm()
+        build_arm(),
+        // headlights, on the front of the body
+        node("headlight l", { t: [1.25, 0.85, -0.5] }, [
+            leaf("headlamp l", "sphere", LAMP, { s: [0.12, 0.12, 0.12] })
+        ]),
+        node("headlight r", { t: [1.25, 0.85, 0.5] }, [
+            leaf("headlamp r", "sphere", LAMP, { s: [0.12, 0.12, 0.12] })
+        ]),
     ]);
 }
-
-// ---------------------------------------------------------------------------
-// The scene. An example only, to show how a graph is built: a tile of
-// ground and a small turret with an arm, which keys q and e turn. Replace it
-// with the ground, the rocks and the rover.
-// ---------------------------------------------------------------------------
 
 function build_scene() {
     return node("root", {}, [
@@ -232,7 +266,6 @@ function build_scene() {
     ]);
 }
 
-// ---------------------------------------------------------------------------
 
 function position_of(n) {
     const m = world(n);
@@ -277,9 +310,114 @@ function drop_rock() {
     held_rock = null;
 }
 
-// ---------------------------------------------------------------------------
-// VIEWS
-// ---------------------------------------------------------------------------
+
+const MAX_LIGHTS = 8;
+
+const sun = { elevation: 50, azimuth: 40 };
+
+const lights = [
+    { name: "Sun", on: true, kind: "sun",
+        ambient: [90, 90, 90], diffuse: [255, 250, 230], specular: [255, 255, 255] },
+    { name: "Night sky", on: false, kind: "sky",
+        ambient: [25, 28, 55], diffuse: [0, 0, 0], specular: [0, 0, 0] },
+    { name: "Headlight L", on: false, kind: "spot", node: "headlight l", position: [0, 0, 0], axis: [1, -0.15, 0],
+        ambient: [0, 0, 0], diffuse: [255, 255, 220], specular: [255, 255, 255], aperture: 30, cutoff: 10 },
+    { name: "Headlight R", on: false, kind: "spot", node: "headlight r", position: [0, 0, 0], axis: [1, -0.15, 0],
+        ambient: [0, 0, 0], diffuse: [255, 255, 220], specular: [255, 255, 255], aperture: 30, cutoff: 10 },
+    { name: "Work light", on: false, kind: "spot", node: "work light", position: [0, 0, 0], axis: [0, 1, 0],
+        ambient: [0, 0, 0], diffuse: [255, 240, 200], specular: [255, 255, 255], aperture: 35, cutoff: 6 },
+];
+
+const options = { mode: "day", lighting: true, culling: false, depth: true, body: "paint" };
+
+const uniform_cache = {};
+function loc(name) {
+    if (!(name in uniform_cache)) uniform_cache[name] = gl.getUniformLocation(program, name);
+    return uniform_cache[name];
+}
+
+// direção em direção ao sol, em coordenadas de mundo
+function sun_direction() {
+    const e = sun.elevation * Math.PI / 180, a = sun.azimuth * Math.PI / 180;
+    return [Math.cos(e) * Math.sin(a), Math.sin(e), Math.cos(e) * Math.cos(a)];
+}
+
+// Converte todas as luzes que estão ativadas para coordenadas de câmera, em relação à visão V, e
+// as envia para o shader.
+function upload_lights(V) {
+    let n = 0;
+    for (const l of lights) {
+        if (!l.on || n >= MAX_LIGHTS) continue;
+        let position, axis = [0, 0, 1], aperture = 0;
+        if (l.kind == "sun") {
+            const d = sun_direction();
+            position = mult(V, vec4(d[0], d[1], d[2], 0));                  // direction: w = 0
+        } else if (l.kind == "sky") {
+            position = mult(V, vec4(0, 1, 0, 0));
+        } else {
+            if (!l.node_ref) l.node_ref = find(scene, l.node);
+            const M = mult(V, world(l.node_ref));                            // node -> camera
+            position = mult(M, vec4(l.position[0], l.position[1], l.position[2], 1));
+            axis = mult(M, vec4(l.axis[0], l.axis[1], l.axis[2], 0)).slice(0, 3);
+            aperture = l.aperture;
+        }
+        const u = "u_lights[" + n + "].";
+        gl.uniform3fv(loc(u + "ambient"), l.ambient);
+        gl.uniform3fv(loc(u + "diffuse"), l.diffuse);
+        gl.uniform3fv(loc(u + "specular"), l.specular);
+        gl.uniform4fv(loc(u + "position"), position);
+        gl.uniform3fv(loc(u + "axis"), axis);
+        gl.uniform1f(loc(u + "aperture"), aperture);
+        gl.uniform1f(loc(u + "cutoff"), l.cutoff || 1);
+        n++;
+    }
+    gl.uniform1i(loc("u_n_lights"), n);
+}
+
+let gui;
+
+function refresh_gui(g) {
+    g.__controllers.forEach(c => c.updateDisplay());
+    Object.values(g.__folders).forEach(refresh_gui);
+}
+
+// dia: sol ligado, lâmpadas desligadas. noite: sol desligado, lâmpadas e uma luz suave no céu ligadas.
+function set_mode(mode) {
+    const night = mode == "night";
+    for (const l of lights) {
+        if (l.kind == "sun") l.on = !night;
+        else l.on = night;
+    }
+    if (gui) refresh_gui(gui);
+}
+
+function setup_gui() {
+    gui = new GUI();
+    const done = () => document.activeElement.blur();      // as teclas continuam funcionando após um clique
+
+    gui.add(options, "mode", ["day", "night"]).onChange(m => { set_mode(m); done(); });
+    gui.add(options, "lighting").name("lighting (off: flat)");
+    gui.add(options, "culling").name("back-face culling");
+    gui.add(options, "depth").name("depth buffer");
+    gui.add(options, "body", Object.keys(BODY_MATERIALS)).name("body material")
+        .onChange(m => { find(scene, "body").primitive.material = BODY_MATERIALS[m]; done(); });
+
+    const fs = gui.addFolder("Sun position");
+    fs.add(sun, "elevation", -10, 90);
+    fs.add(sun, "azimuth", 0, 360);
+
+    for (const l of lights) {
+        const f = gui.addFolder(l.name);
+        f.add(l, "on").listen();
+        f.addColor(l, "ambient");
+        f.addColor(l, "diffuse");
+        f.addColor(l, "specular");
+        if (l.kind == "spot") {
+            f.add(l, "aperture", 1, 90);
+            f.add(l, "cutoff", 0, 100);
+        }
+    }
+}
 
 function eye_distance() {
     return zoom / Math.tan(FOVY / 2 * Math.PI / 180);
@@ -304,8 +442,11 @@ function view_matrix(v) {
     if (v == 0) return lookAt(vec3(target[0], 1, target[2] + d), target, vec3(0, 1, 0));       // frente
     if (v == 1) return lookAt(vec3(target[0] - d, 1, target[2]), target, vec3(0, 1, 0));       // esquerda
     if (v == 2) return lookAt(vec3(target[0], 1 + d, target[2]), target, vec3(0, 0, -1));      // topo
-    const k = d / Math.sqrt(3);                                                                // quarta (diagonal)
-    return lookAt(vec3(target[0] + k, 1 + k, target[2] + k), target, vec3(0, 1, 0));
+    // quarta vista: o olho está na direção dada por theta (em Y) e gamma (em X)
+    const t = theta * Math.PI / 180, g = gamma * Math.PI / 180;
+    return lookAt(vec3(target[0] + d * Math.sin(t) * Math.cos(g),
+        target[1] + d * Math.sin(g),
+        target[2] + d * Math.cos(t) * Math.cos(g)), target, vec3(0, 1, 0));
 }
 
 function projection_matrix(aspect) {
@@ -316,13 +457,6 @@ function projection_matrix(aspect) {
         return ortho(-aspect * zoom, aspect * zoom, -zoom, zoom, -100, far);
 }
 
-
-// ---------------------------------------------------------------------------
-// Input. Keys that act while held (driving, steering, the joints) are kept in
-// a set, and update() moves things by an amount proportional to the time
-// that has passed, so that the speed does not depend on the frame rate or on
-// the keyboard's repeat rate. Keys that act once go in on_key().
-// ---------------------------------------------------------------------------
 
 const held = new Set();
 
@@ -347,17 +481,24 @@ function on_key(key) {
             current_view = 3;
             four_views = false;
             break;
-        case '7':
+        case '7':       // isometric -> dimetric -> trimetric
+            preset = (preset + 1) % PRESETS.length;
+            theta = PRESETS[preset].theta;
+            gamma = PRESETS[preset].gamma;
             break;
         case '9':
             perspective_on = !perspective_on;
             break;
-        case 'r':
+        case 'r':       // resetar o zoom e os parametros de projeçao
+            zoom = ZOOM_0;
+            preset = 0;
+            theta = PRESETS[0].theta;
+            gamma = PRESETS[0].gamma;
             break;
         case 'x':
             rover_state.steer = 0;
             break;
-        case 'p':  // close and open fingers 
+        case 'p':  // fechar e abrir as garras
             const finger_a = find(scene, "finger a");
             const finger_b = find(scene, "finger b");
             if (!gripper_closed) {
@@ -379,7 +520,7 @@ function on_key(key) {
                 finger_b.transform.translation[0] = -0.22;
             }
             break;
-        case ' ':       // wireframe / solid / both
+        case ' ':       // wireframe / solido / ambos
             display_mode = (display_mode + 1) % 3;
             break;
         case 'c':       // mostrar / esconder os comandos
@@ -390,12 +531,12 @@ function on_key(key) {
     }
 }
 
-// dy > 0 when the wheel is scrolled down (towards the user)
+// dy > 0 quando a roda é girada para baixo (em direção ao usuário)
 function on_wheel(dy) {
     zoom = Math.max(1, Math.min(60, zoom * (1 + dy / 1000)));
 }
 
-// dt: seconds since the last frame
+// dt: segundos desde o último quadro
 function update(dt) {
     const TIME = 45 * dt;
 
@@ -423,6 +564,14 @@ function update(dt) {
     const tilt = find(scene, "tilt");
     if (held.has('t')) tilt.transform.rotation[2] = Math.min(TILT_MAX, tilt.transform.rotation[2] + TIME);
     if (held.has('g')) tilt.transform.rotation[2] = Math.max(TILT_MIN, tilt.transform.rotation[2] - TIME);
+
+    const ANGLE = 60 * dt;
+    if (held.has('ArrowLeft')) theta -= ANGLE;
+    if (held.has('ArrowRight')) theta += ANGLE;
+    theta = ((theta % 360) + 360) % 360;
+    if (held.has('ArrowUp')) gamma += ANGLE;
+    if (held.has('ArrowDown')) gamma -= ANGLE;
+    gamma = Math.max(-89, Math.min(89, gamma));
 
     if (held.has('a')) rover_state.steer = Math.min(MAX_STEER, rover_state.steer + STEER_SPEED * dt);
     if (held.has('d')) rover_state.steer = Math.max(-MAX_STEER, rover_state.steer - STEER_SPEED * dt);
@@ -455,9 +604,7 @@ function update(dt) {
 
 
 }
-// ---------------------------------------------------------------------------
-// COMANDS AND VIEWS LABLES
-// ---------------------------------------------------------------------------
+
 
 const VIEW_NAMES = ["Front", "Left", "Top"];
 const labels = [];
@@ -535,7 +682,7 @@ function setup_help() {
     document.body.appendChild(help);
 }
 
-// ---------------------------------------------------------------------------
+
 
 let hud;
 function setup_hud() {
@@ -563,6 +710,7 @@ function key_of(event) {
 
 function setup_input() {
     window.addEventListener("keydown", (event) => {
+        if (event.key.startsWith("Arrow") || event.key == " ") event.preventDefault();
         if (!event.repeat) on_key(key_of(event));
         held.add(key_of(event));
     });
@@ -578,7 +726,7 @@ function setup(shaders) {
     canvas = document.getElementById("gl-canvas");
     gl = setupWebGL(canvas);
 
-    program = buildProgramFromSources(gl, shaders["flat.vert"], shaders["flat.frag"]);
+    program = buildProgramFromSources(gl, shaders["phong.vert"], shaders["phong.frag"]);
 
     CUBE.init(gl);
     SPHERE.init(gl);
@@ -595,6 +743,7 @@ function setup(shaders) {
     setup_hud();
     setup_labels();
     setup_help();
+    setup_gui();
 
     gl.clearColor(0.55, 0.75, 0.95, 1.0);
     gl.enable(gl.DEPTH_TEST);
@@ -603,16 +752,29 @@ function setup(shaders) {
 }
 
 function draw_primitive(primitive, mv) {
-    gl.uniformMatrix4fv(gl.getUniformLocation(program, "u_model_view"), false, flatten(mv));
+    const m = primitive.material;
+    const lit = options.lighting && !black_lines;
+
+    gl.uniformMatrix4fv(loc("u_model_view"), false, flatten(mv));
+    gl.uniform1i(loc("u_lit"), lit);
     if (black_lines)
-        gl.uniform4fv(gl.getUniformLocation(program, "u_color"), [0, 0, 0, 1]);
+        gl.uniform4fv(loc("u_color"), [0, 0, 0, 1]);
     else
-        gl.uniform4fv(gl.getUniformLocation(program, "u_color"), primitive.colour);
+        gl.uniform4fv(loc("u_color"), [m.Kd[0], m.Kd[1], m.Kd[2], 1]);
+
+    if (lit) {
+        gl.uniformMatrix3fv(loc("u_normal_matrix"), false, flatten(normalMatrix(mv, true)));
+        gl.uniform3fv(loc("u_material.Ka"), m.Ka);
+        gl.uniform3fv(loc("u_material.Kd"), m.Kd);
+        gl.uniform3fv(loc("u_material.Ks"), m.Ks);
+        gl.uniform1f(loc("u_material.shininess"), m.shininess);
+    }
     PRIMITIVES[primitive.geometry].draw(gl, program, primitive_mode);
 }
 
 function draw_scene(V, P) {
-    gl.uniformMatrix4fv(gl.getUniformLocation(program, "u_projection"), false, flatten(P));
+    gl.uniformMatrix4fv(loc("u_projection"), false, flatten(P));
+    upload_lights(V);                       // once per view: every view has its own camera
 
     if (display_mode == 0 || display_mode == 2) {
         primitive_mode = gl.TRIANGLES;
@@ -643,6 +805,12 @@ function animate(time) {
     last_time = time;
     update(dt);
 
+    if (options.depth) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
+    if (options.culling) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    if (options.mode == "night") gl.clearColor(0.02, 0.03, 0.08, 1.0);
+    else gl.clearColor(0.55, 0.75, 0.95, 1.0);
+
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
@@ -668,4 +836,4 @@ function animate(time) {
     gl.useProgram(null);
 }
 
-loadShadersFromURLS(["flat.vert", "flat.frag"]).then(shaders => setup(shaders));
+loadShadersFromURLS(["phong.vert", "phong.frag"]).then(shaders => setup(shaders));

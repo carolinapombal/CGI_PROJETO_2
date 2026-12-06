@@ -30,9 +30,9 @@ export function node(name, { t = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1] } = {},
     return n;
 }
 
-export function leaf(name, geometry, colour, trs = {}) {
+export function leaf(name, geometry, material, trs = {}) {
     const n = node(name, trs);
-    n.primitive = { geometry: geometry, colour: colour };
+    n.primitive = { geometry: geometry, material: material };
     return n;
 }
 
