@@ -24,8 +24,7 @@ let primitive_mode;
 let black_lines = false;
 let perspective_on = false;
 const FOVY = 45;
-// theta = 45, gamma = atan(1/sqrt 2) é isometrica; theta = 45 com outro gamma
-// é diametrica (2 fatores iguais); outro caso é trimetica
+
 const PRESETS = [
     { name: "isometric", theta: 45, gamma: 35.264 },
     { name: "dimetric", theta: 45, gamma: 20 },
@@ -38,9 +37,11 @@ let gamma = PRESETS[0].gamma;
 const PRIMITIVES = { cube: CUBE, sphere: SPHERE, cylinder: CYLINDER, pyramid: PYRAMID, torus: TORUS };
 
 //LIMITS
-const TURRET_MIN = -180, TURRET_MAX = 180;
-const SHOULDER_MIN = -90, SHOULDER_MAX = 30;    // não atravessa o deck
+const TURRET_MAX = 180;
+const SHOULDER_MIN = -90, SHOULDER_MAX = 20;
+const SHOULDER_BACK = -20;
 const ELBOW_MIN = -150, ELBOW_MAX = 0;
+const ELBOW_BACK = -70;
 const WRIST_MIN = -90, WRIST_MAX = 90;
 const PAN_MIN = -170, PAN_MAX = 170;
 const TILT_MIN = -60, TILT_MAX = 60;            // a câmara não olha para dentro do mastro
@@ -66,6 +67,21 @@ const WIDTH = 0.25;
 const MAX_STEER = 35;
 const STEER_SPEED = 60;
 const WHEELBASE = 1;
+const WHEEL_Z = 0.85;           // distância das rodas ao centro do rover
+
+// corpo
+const BODY_LENGTH = 2.5, BODY_HEIGHT = 0.4, BODY_WIDTH = 1.4;
+
+// braço
+const UPPER_ARM = 0.8;          // comprimento do ombro ao cotovelo
+const LOWER_ARM = 0.7;          // comprimento do cotovelo ao pulso
+const FINGER_OPEN = 0.22;       // distância de cada dedo ao centro da garra
+const FINGER_CLOSED = 0.03;
+const FINGER_THICKNESS = 0.03;
+
+// velocidades, em graus por segundo
+const JOINT_SPEED = 45;
+const VIEW_SPEED = 60;
 
 const rover_state = {
     steer: 0,
@@ -85,7 +101,7 @@ const BOX_COLOUR = mat([0.8, 0.55, 0.2], 0.3, 30);
 const TYRE = mat([0.1, 0.1, 0.1], 0.05, 4);
 const SPOKE = mat([0.6, 0.6, 0.6], 0.8, 80);
 const LAMP = { Ka: [1, 1, 0.8], Kd: [1, 1, 0.8], Ks: [0, 0, 0], shininess: 1 };
-const PANEL = mat([0.1, 0.15, 0.4], 0.8, 90);            
+const PANEL = mat([0.1, 0.15, 0.4], 0.8, 90);
 
 // Materiais que o usuário pode escolher para o corpo do rover
 const BODY_MATERIALS = {
@@ -151,8 +167,8 @@ function build_ground() {
 }
 
 
-const ARM_RADIOUS = 0.15; 
-const ARM_BASE = [1.25 + ARM_RADIOUS, 0.6, 0];
+const ARM_RADIOUS = 0.15;
+const ARM_BASE = [BODY_LENGTH / 2 + ARM_RADIOUS, 0.6, 0];
 
 function build_arm() {
     return node("turret", { t: ARM_BASE }, [
@@ -160,20 +176,20 @@ function build_arm() {
 
         node("shoulder", { t: [0, 0.1, 0], r: [0, 0, -30] }, [
             leaf("shoulder joint", "cylinder", METAL, { r: [90, 0, 0], s: [0.12, 0.14, 0.12] }),
-            leaf("upper arm", "cube", ARM_COLOUR, { t: [0, 0.4, 0], s: [0.07, 0.8, 0.07] }),
+            leaf("upper arm", "cube", ARM_COLOUR, { t: [0, UPPER_ARM / 2, 0], s: [0.07, UPPER_ARM, 0.07] }),
 
-            node("elbow", { t: [0, 0.8, 0], r: [0, 0, -90] }, [
+            node("elbow", { t: [0, UPPER_ARM, 0], r: [0, 0, -90] }, [
                 leaf("elbow joint", "cylinder", METAL, { r: [90, 0, 0], s: [0.1, 0.12, 0.1] }),
-                leaf("lower arm", "cube", ARM_COLOUR, { t: [0, 0.35, 0], s: [0.06, 0.7, 0.06] }),
+                leaf("lower arm", "cube", ARM_COLOUR, { t: [0, LOWER_ARM / 2, 0], s: [0.06, LOWER_ARM, 0.06] }),
 
-                node("wrist", { t: [0, 0.7, 0], r: [0, 0, -30] }, [
+                node("wrist", { t: [0, LOWER_ARM, 0], r: [0, 0, -30] }, [
                     leaf("wrist joint", "cylinder", METAL, { r: [90, 0, 0], s: [0.08, 0.1, 0.08] }),
                     leaf("palm", "cube", METAL, { t: [0, 0.05, 0], s: [0.5, 0.05, 0.12] }),
-                    node("finger a", { t: [0.22, 0.075, 0] }, [
-                        leaf("finger a box", "cube", ARM_COLOUR, { t: [0, 0.125, 0], s: [0.03, 0.25, 0.1] })
+                    node("finger a", { t: [FINGER_OPEN, 0.075, 0] }, [
+                        leaf("finger a box", "cube", ARM_COLOUR, { t: [0, 0.125, 0], s: [FINGER_THICKNESS, 0.25, 0.1] })
                     ]),
-                    node("finger b", { t: [-0.22, 0.075, 0] }, [
-                        leaf("finger b box", "cube", ARM_COLOUR, { t: [0, 0.125, 0], s: [0.03, 0.25, 0.1] })
+                    node("finger b", { t: [-FINGER_OPEN, 0.075, 0] }, [
+                        leaf("finger b box", "cube", ARM_COLOUR, { t: [0, 0.125, 0], s: [FINGER_THICKNESS, 0.25, 0.1] })
                     ]),
                     node("tool", { t: [0, 0.2, 0] }),
                     // work light: points where the gripper points
@@ -199,7 +215,7 @@ function build_mast() {
                 leaf("mast head", "cube", MAST_COLOUR, { t: [0.03, 0, 0], s: [0.18, 0.14, 0.34] }),
                 leaf("lens a", "cylinder", METAL, { t: [0.13, 0, 0.08], r: [0, 0, 90], s: [0.07, 0.04, 0.07] }),
                 leaf("lens b", "cylinder", METAL, { t: [0.13, 0, -0.08], r: [0, 0, 90], s: [0.07, 0.04, 0.07] }),
-                // node("flashlight", { t: [0.15, 0, 0], r: [0, -90, 0] })
+
             ])
         ])
     ]);
@@ -207,8 +223,8 @@ function build_mast() {
 
 function build_axle(id, x) {
     return node("axle " + id, { t: [x, 0, 0] }, [
-        build_wheel(id + "l", 0, -0.85),   // esquerda
-        build_wheel(id + "r", 0, 0.85),    // direita
+        build_wheel(id + "l", 0, -WHEEL_Z),   // esquerda
+        build_wheel(id + "r", 0, WHEEL_Z),    // direita
     ]);
 }
 
@@ -242,19 +258,19 @@ function build_box() {
 
 function build_rover() {
     return node("rover", {}, [
-        leaf("body", "cube", BODY_MATERIALS.paint, { t: [0, 0.8, 0], s: [2.5, 0.4, 1.4] }),
-        build_axle("f", 1),     // frente
+        leaf("body", "cube", BODY_MATERIALS.paint, { t: [0, DECK - BODY_HEIGHT / 2, 0], s: [BODY_LENGTH, BODY_HEIGHT, BODY_WIDTH] }),
+        build_axle("f", WHEELBASE),     // frente
         build_axle("m", 0),     // meio
-        build_axle("e", -1),    // trás
+        build_axle("e", -WHEELBASE),    // trás
         leaf("solar panel", "cube", PANEL, { t: [-0.7, DECK + 0.02, 0], s: [0.9, 0.04, 1.0] }),
         build_mast(),
         build_box(),
         build_arm(),
         // headlights, on the front of the body
-        node("headlight l", { t: [1.25, 0.85, -0.5] }, [
+        node("headlight l", { t: [BODY_LENGTH / 2, 0.85, -0.5] }, [
             leaf("headlamp l", "sphere", LAMP, { s: [0.12, 0.12, 0.12] })
         ]),
-        node("headlight r", { t: [1.25, 0.85, 0.5] }, [
+        node("headlight r", { t: [BODY_LENGTH / 2, 0.85, 0.5] }, [
             leaf("headlamp r", "sphere", LAMP, { s: [0.12, 0.12, 0.12] })
         ]),
     ]);
@@ -266,6 +282,9 @@ function build_scene() {
     ]);
 }
 
+// ---------------------------------------------------------------------------
+// ROCKS
+// ---------------------------------------------------------------------------
 
 function position_of(n) {
     const m = world(n);
@@ -310,22 +329,35 @@ function drop_rock() {
     held_rock = null;
 }
 
+// ---------------------------------------------------------------------------
+// LIGHTS
+// ---------------------------------------------------------------------------
 
 const MAX_LIGHTS = 8;
 
 const sun = { elevation: 50, azimuth: 40 };
 
 const lights = [
-    { name: "Sun", on: true, kind: "sun",
-        ambient: [90, 90, 90], diffuse: [255, 250, 230], specular: [255, 255, 255] },
-    { name: "Night sky", on: false, kind: "sky",
-        ambient: [25, 28, 55], diffuse: [0, 0, 0], specular: [0, 0, 0] },
-    { name: "Headlight L", on: false, kind: "spot", node: "headlight l", position: [0, 0, 0], axis: [1, -0.15, 0],
-        ambient: [0, 0, 0], diffuse: [255, 255, 220], specular: [255, 255, 255], aperture: 30, cutoff: 10 },
-    { name: "Headlight R", on: false, kind: "spot", node: "headlight r", position: [0, 0, 0], axis: [1, -0.15, 0],
-        ambient: [0, 0, 0], diffuse: [255, 255, 220], specular: [255, 255, 255], aperture: 30, cutoff: 10 },
-    { name: "Work light", on: false, kind: "spot", node: "work light", position: [0, 0, 0], axis: [0, 1, 0],
-        ambient: [0, 0, 0], diffuse: [255, 240, 200], specular: [255, 255, 255], aperture: 35, cutoff: 6 },
+    {
+        name: "Sun", on: true, kind: "sun",
+        ambient: [90, 90, 90], diffuse: [255, 250, 230], specular: [255, 255, 255]
+    },
+    {
+        name: "Night sky", on: false, kind: "sky",
+        ambient: [25, 28, 55], diffuse: [0, 0, 0], specular: [0, 0, 0]
+    },
+    {
+        name: "Headlight L", on: false, kind: "spot", node: "headlight l", position: [0, 0, 0], axis: [1, -0.15, 0],
+        ambient: [0, 0, 0], diffuse: [255, 255, 220], specular: [255, 255, 255], aperture: 30, cutoff: 10
+    },
+    {
+        name: "Headlight R", on: false, kind: "spot", node: "headlight r", position: [0, 0, 0], axis: [1, -0.15, 0],
+        ambient: [0, 0, 0], diffuse: [255, 255, 220], specular: [255, 255, 255], aperture: 30, cutoff: 10
+    },
+    {
+        name: "Work light", on: false, kind: "spot", node: "work light", position: [0, 0, 0], axis: [0, 1, 0],
+        ambient: [0, 0, 0], diffuse: [255, 240, 200], specular: [255, 255, 255], aperture: 35, cutoff: 6
+    },
 ];
 
 const options = { mode: "day", lighting: true, culling: false, depth: true, body: "paint" };
@@ -348,7 +380,7 @@ function upload_lights(V) {
     let n = 0;
     for (const l of lights) {
         if (!l.on || n >= MAX_LIGHTS) continue;
-        let position, axis = [0, 0, 1], aperture = 0;
+        let position, axis = [0, 0, 1], aperture = 0, cutoff = 1;
         if (l.kind == "sun") {
             const d = sun_direction();
             position = mult(V, vec4(d[0], d[1], d[2], 0));                  // direction: w = 0
@@ -360,6 +392,7 @@ function upload_lights(V) {
             position = mult(M, vec4(l.position[0], l.position[1], l.position[2], 1));
             axis = mult(M, vec4(l.axis[0], l.axis[1], l.axis[2], 0)).slice(0, 3);
             aperture = l.aperture;
+            cutoff = l.cutoff;
         }
         const u = "u_lights[" + n + "].";
         gl.uniform3fv(loc(u + "ambient"), l.ambient);
@@ -368,7 +401,7 @@ function upload_lights(V) {
         gl.uniform4fv(loc(u + "position"), position);
         gl.uniform3fv(loc(u + "axis"), axis);
         gl.uniform1f(loc(u + "aperture"), aperture);
-        gl.uniform1f(loc(u + "cutoff"), l.cutoff || 1);
+        gl.uniform1f(loc(u + "cutoff"), cutoff);
         n++;
     }
     gl.uniform1i(loc("u_n_lights"), n);
@@ -392,7 +425,7 @@ function set_mode(mode) {
 }
 
 function setup_gui() {
-    gui = new GUI();
+    gui = new GUI({ hideable: false });
     const done = () => document.activeElement.blur();      // as teclas continuam funcionando após um clique
 
     gui.add(options, "mode", ["day", "night"]).onChange(m => { set_mode(m); done(); });
@@ -418,6 +451,10 @@ function setup_gui() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// VIEWS
+// ---------------------------------------------------------------------------
 
 function eye_distance() {
     return zoom / Math.tan(FOVY / 2 * Math.PI / 180);
@@ -457,6 +494,12 @@ function projection_matrix(aspect) {
         return ortho(-aspect * zoom, aspect * zoom, -zoom, zoom, -100, far);
 }
 
+// ---------------------------------------------------------------------------
+// Input. Keys that act while held (driving, steering, the joints) are kept in
+// a set, and update() moves things by an amount proportional to the time
+// that has passed, so that the speed does not depend on the frame rate or on
+// the keyboard's repeat rate. Keys that act once go in on_key().
+// ---------------------------------------------------------------------------
 
 const held = new Set();
 
@@ -506,18 +549,18 @@ function on_key(key) {
                 gripper_closed = true;
                 if (held_rock) {
                     const s = held_rock.transform.scale;
-                    const half = Math.max(s[0], s[2]) / 2 + 0.015;
+                    const half = Math.max(s[0], s[2]) / 2 + FINGER_THICKNESS / 2;
                     finger_a.transform.translation[0] = half;
                     finger_b.transform.translation[0] = -half;
                 } else {
-                    finger_a.transform.translation[0] = 0.03;
-                    finger_b.transform.translation[0] = -0.03;
+                    finger_a.transform.translation[0] = FINGER_CLOSED;
+                    finger_b.transform.translation[0] = -FINGER_CLOSED;
                 }
             } else {
                 drop_rock();
                 gripper_closed = false;
-                finger_a.transform.translation[0] = 0.22;
-                finger_b.transform.translation[0] = -0.22;
+                finger_a.transform.translation[0] = FINGER_OPEN;
+                finger_b.transform.translation[0] = -FINGER_OPEN;
             }
             break;
         case ' ':       // wireframe / solido / ambos
@@ -536,18 +579,27 @@ function on_wheel(dy) {
     zoom = Math.max(1, Math.min(60, zoom * (1 + dy / 1000)));
 }
 
+function to_rad(degrees) { return degrees * Math.PI / 180; }
+function to_deg(radians) { return radians * 180 / Math.PI; }
+
 // dt: segundos desde o último quadro
 function update(dt) {
-    const TIME = 45 * dt;
-
+    const TIME = JOINT_SPEED * dt;
 
     const turret = find(scene, "turret");
-    if (held.has('q')) turret.transform.rotation[1] = Math.min(TURRET_MAX, turret.transform.rotation[1] + TIME);
-    if (held.has('e')) turret.transform.rotation[1] = Math.max(TURRET_MIN, turret.transform.rotation[1] - TIME);
-
     const shoulder = find(scene, "shoulder");
+
+    let turret_limit = TURRET_MAX;
+    if (shoulder.transform.rotation[2] < SHOULDER_BACK)
+        turret_limit = 90;
+    if (held.has('q')) turret.transform.rotation[1] = Math.min(turret_limit, turret.transform.rotation[1] + TIME);
+    if (held.has('e')) turret.transform.rotation[1] = Math.max(-turret_limit, turret.transform.rotation[1] - TIME);
+
+    let shoulder_min = SHOULDER_MIN;
+    if (Math.abs(turret.transform.rotation[1]) > 90)
+        shoulder_min = SHOULDER_BACK;
     if (held.has('u')) shoulder.transform.rotation[2] = Math.min(SHOULDER_MAX, shoulder.transform.rotation[2] + TIME);
-    if (held.has('j')) shoulder.transform.rotation[2] = Math.max(SHOULDER_MIN, shoulder.transform.rotation[2] - TIME);
+    if (held.has('j')) shoulder.transform.rotation[2] = Math.max(shoulder_min, shoulder.transform.rotation[2] - TIME);
 
     const elbow = find(scene, "elbow");
     if (held.has('i')) elbow.transform.rotation[2] = Math.min(ELBOW_MAX, elbow.transform.rotation[2] + TIME);
@@ -565,7 +617,7 @@ function update(dt) {
     if (held.has('t')) tilt.transform.rotation[2] = Math.min(TILT_MAX, tilt.transform.rotation[2] + TIME);
     if (held.has('g')) tilt.transform.rotation[2] = Math.max(TILT_MIN, tilt.transform.rotation[2] - TIME);
 
-    const ANGLE = 60 * dt;
+    const ANGLE = VIEW_SPEED * dt;
     if (held.has('ArrowLeft')) theta -= ANGLE;
     if (held.has('ArrowRight')) theta += ANGLE;
     theta = ((theta % 360) + 360) % 360;
@@ -585,14 +637,10 @@ function update(dt) {
     if (held.has('s')) v -= rover_state.speed;
     const dist = v * dt;
 
-    const steer_rad = rover_state.steer * Math.PI / 180;
-    rover_state.heading += (dist * Math.tan(steer_rad) / WHEELBASE) * 180 / Math.PI;
-
-    const h = rover_state.heading * Math.PI / 180;
-    rover_state.x += dist * Math.cos(h);
-    rover_state.z -= dist * Math.sin(h);
-
-    rover_state.roll -= (dist / RADIOUS) * 180 / Math.PI;
+    rover_state.heading += to_deg(dist * Math.tan(to_rad(rover_state.steer)) / WHEELBASE);
+    rover_state.x += dist * Math.cos(to_rad(rover_state.heading));
+    rover_state.z -= dist * Math.sin(to_rad(rover_state.heading));
+    rover_state.roll -= to_deg(dist / RADIOUS);
 
     const rover = find(scene, "rover");
     rover.transform.translation[0] = rover_state.x;
@@ -604,6 +652,10 @@ function update(dt) {
 
 
 }
+
+// ---------------------------------------------------------------------------
+// COMANDS AND VIEWS LABLES
+// ---------------------------------------------------------------------------
 
 
 const VIEW_NAMES = ["Front", "Left", "Top"];
@@ -683,6 +735,8 @@ function setup_help() {
 }
 
 
+// ---------------------------------------------------------------------------
+
 
 let hud;
 function setup_hud() {
@@ -710,6 +764,7 @@ function key_of(event) {
 
 function setup_input() {
     window.addEventListener("keydown", (event) => {
+        if (event.target.type == "text") return;
         if (event.key.startsWith("Arrow") || event.key == " ") event.preventDefault();
         if (!event.repeat) on_key(key_of(event));
         held.add(key_of(event));
@@ -774,6 +829,7 @@ function draw_primitive(primitive, mv) {
 
 function draw_scene(V, P) {
     gl.uniformMatrix4fv(loc("u_projection"), false, flatten(P));
+    gl.uniform1i(loc("u_perspective"), perspective_on);
     upload_lights(V);                       // once per view: every view has its own camera
 
     if (display_mode == 0 || display_mode == 2) {
